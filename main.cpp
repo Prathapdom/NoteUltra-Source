@@ -49,7 +49,7 @@ std::thread ioThread;std::mutex ioMutex;std::condition_variable ioReady;std::deq
 int active=-1;unsigned nextNumber=0;bool dark=false,wrap=false,whitespace=false,lineNumbers=true,split=false,findVisible=false,showToolbar=true,showStatus=true;
 bool showMap=false,showList=false,showPreview=false,showResults=false,closingAll=false,exitAfterClose=false,testMode=false,refreshNeeded=true;int fontSize=11,dpi=96;Theme theme=Theme::System;Palette pal=makePalette(false);
 HFONT uiFont=nullptr,statusFont=nullptr,iconFont=nullptr,smallIcons=nullptr,tinyIcons=nullptr;HBRUSH fieldBrush=nullptr,focusBrush=nullptr;int fieldTextHeight=18;
-std::wstring notice=L"Ready",settingsPath;std::vector<std::wstring> recent,closedFiles;
+std::wstring notice=L"Ready",settingsPath,recoveryPath;std::vector<std::wstring> recent,closedFiles,recoveryCopies;
 Sci_Position lastZero=-1;std::string lastQuery;
 void startIO(){ioThread=std::thread([]{while(true){Job* job=nullptr;{std::unique_lock<std::mutex> lock(ioMutex);ioReady.wait(lock,[]{return ioShutdown||!ioQueue.empty();});if(ioShutdown&&ioQueue.empty())break;job=ioQueue.front();ioQueue.pop_front();}auto work=std::move(job->work);work();work=nullptr;job->done=true;}});}
 void submit(std::unique_ptr<Job> job){Job* ptr=job.get();jobs.push_back(std::move(job));{std::lock_guard<std::mutex> lock(ioMutex);ioQueue.push_back(ptr);}ioReady.notify_one();}
@@ -146,6 +146,29 @@ void closeAllStep(){static bool running=false;if(!closingAll||running)return;run
     while(!documents.empty()){auto d=current();if(!d){selectDocument(0);d=current();}size_t count=documents.size();requestClose(d);if(!closingAll||documents.size()==count){running=false;return;}}
     running=false;bool quit=exitAfterClose;closingAll=false;exitAfterClose=false;if(quit)DestroyWindow(window);else newDocument();
 }
+// ---- Windows shutdown ----
+// Unsaved tabs hold up the shutdown so the user can go back and save. They can also force it, so each unsaved tab is first
+// copied to the Recovery folder (named process-number-encoding-title) and opened again, still unsaved, at the next start.
+bool unsaved(const std::shared_ptr<Document>& d){return d->busy==Busy::Saving||(d->busy!=Busy::Loading&&dirty(d));}
+void dropRecoveryCopies(){for(auto& path:recoveryCopies)DeleteFileW(path.c_str());recoveryCopies.clear();}
+bool writeRecoveryCopies(){if(recoveryPath.empty())return false;CreateDirectoryW(recoveryPath.c_str(),nullptr);bool all=true;
+    for(auto& d:documents){if(!unsaved(d)||!sci(d->editor,SCI_GETLENGTH))continue;auto name=d->path.empty()?d->title:basename(d->path);if(name.size()>150)name=name.substr(name.size()-150);
+        auto path=recoveryPath+L"\\"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(d->number)+L"-"+std::to_wstring((int)d->encoding)+L"-"+name;
+        try{Handle f(CreateFileW(path.c_str(),GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr));if(!f)throw std::runtime_error("Cannot write recovery copy");recoveryCopies.push_back(path);
+            auto length=(size_t)sci(d->editor,SCI_GETLENGTH);writeAll(f.value,(const char*)sci(d->editor,SCI_GETCHARACTERPOINTER),length);FlushFileBuffers(f.value);}catch(const std::exception&){all=false;}}
+    return all;}
+// A recovered tab has no path, so saving it asks for a name and never replaces the original file unasked.
+void openRecovered(){if(recoveryPath.empty())return;std::vector<std::wstring> names;WIN32_FIND_DATAW found;HANDLE search=FindFirstFileW((recoveryPath+L"\\*").c_str(),&found);if(search==INVALID_HANDLE_VALUE)return;
+    do if(!(found.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY))names.push_back(found.cFileName);while(FindNextFileW(search,&found));FindClose(search);std::sort(names.begin(),names.end());
+    int count=0;for(auto& name:names){unsigned process,number,encoding;int start=0;if(swscanf(name.c_str(),L"%u-%u-%u-%n",&process,&number,&encoding,&start)!=3||!start||encoding>(unsigned)Encoding::ANSI)continue;
+        auto path=recoveryPath+L"\\"+name,title=name.substr((size_t)start);std::string text;bool ok=false;
+        {Handle f(CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_FLAG_SEQUENTIAL_SCAN,nullptr));if(!f)continue;try{auto size=stampHandle(f.value).size;if(size>4*MaxFileBytes)continue;text.resize((size_t)size);}catch(const std::exception&){continue;}
+            size_t got=0;DWORD n=0;while(got<text.size()&&ReadFile(f.value,&text[got],(DWORD)std::min(text.size()-got,size_t(1024*1024)),&n,nullptr)&&n)got+=n;ok=got==text.size();}
+        if(!ok)continue;auto old=current();bool discardBlank=blankUntitled(old);auto d=makeDocument();d->title=title+L" (recovered)";d->language=detectLanguage(title);d->encoding=(Encoding)encoding;d->large=text.size()>16*1024*1024;
+        sci(d->editor,SCI_APPENDTEXT,text.size(),(LPARAM)text.data());if((size_t)sci(d->editor,SCI_GETLENGTH)!=text.size()){removeDocument(d);continue;}
+        EolDetect eol;eol.add(text.substr(0,1024*1024));sci(d->editor,SCI_SETEOLMODE,eol.finish());sci(d->editor,SCI_EMPTYUNDOBUFFER);d->metaDirty=true;colorLanguage(d->editor,d->large?0:d->language,createLexer,dark);
+        DeleteFileW(path.c_str());++count;if(discardBlank)removeDocument(old);}
+    if(count){syncSplit();schedulePreview();tell(L"Recovered "+std::to_wstring(count)+L" unsaved document(s) from the last shutdown. Save the ones you want to keep.");}}
 void showFind(bool replace=false,bool go=false){findVisible=true;layout();HWND h=editor();if(h&&!go){auto a=sci(h,SCI_GETSELECTIONSTART),b=sci(h,SCI_GETSELECTIONEND);if(b>a&&b-a<2048){std::string s((size_t)(b-a)+1,'\0');sci(h,SCI_GETSELTEXT,0,(LPARAM)&s[0]);s.resize((size_t)(b-a));if(s.find_first_of("\r\n")==s.npos)SetWindowTextW(control(FindField),widen(s).c_str());}}
     SetFocus(control(go?GoToText:(replace?ReplaceField:FindField)));SendMessageW(GetFocus(),EM_SETSEL,0,-1);
 }
@@ -786,7 +809,7 @@ void command(int id){auto d=current();HWND h=editor();
     default:{if(!d||!h||d->busy!=Busy::None)return;UINT message=0;switch(id){case Undo:message=SCI_UNDO;break;case Redo:message=SCI_REDO;break;case Cut:message=SCI_CUT;break;case Copy:message=SCI_COPY;break;case Paste:message=SCI_PASTE;break;case SelectAll:message=SCI_SELECTALL;break;case Duplicate:message=SCI_SELECTIONDUPLICATE;break;case DeleteLine:message=SCI_LINEDELETE;break;case Upper:message=SCI_UPPERCASE;break;case Lower:message=SCI_LOWERCASE;break;case Indent:message=SCI_TAB;break;case Unindent:message=SCI_BACKTAB;break;}if(message){sci(h,message);SetFocus(h);}break;}
     }refreshNeeded=true;
 }
-void loadSettings(){if(testMode)return;PWSTR local=nullptr;if(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&local))){settingsPath=std::wstring(local)+L"\\NoteUltra";CoTaskMemFree(local);CreateDirectoryW(settingsPath.c_str(),nullptr);settingsPath+=L"\\settings.ini";
+void loadSettings(){if(testMode)return;PWSTR local=nullptr;if(SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData,0,nullptr,&local))){settingsPath=std::wstring(local)+L"\\NoteUltra";CoTaskMemFree(local);CreateDirectoryW(settingsPath.c_str(),nullptr);recoveryPath=settingsPath+L"\\Recovery";settingsPath+=L"\\settings.ini";
         auto get=[](const wchar_t* key,int fallback){return (int)GetPrivateProfileIntW(L"View",key,fallback,settingsPath.c_str());};
         int legacy=get(L"Dark",-1),saved=get(L"Theme",legacy<0?0:(legacy?2:1));theme=(Theme)std::max(0,std::min(2,saved));wrap=get(L"Wrap",0)!=0;showToolbar=get(L"Toolbar",1)!=0;showStatus=get(L"StatusBar",1)!=0;fontSize=std::max(8,std::min(32,get(L"FontSize",11)));showMap=get(L"DocumentMap",0)!=0;showList=get(L"DocumentList",0)!=0;showPreview=get(L"MarkdownPreview",0)!=0;
         for(int i=1;i<=10;++i){wchar_t path[32768]{};GetPrivateProfileStringW(L"Recent",(L"File"+std::to_wstring(i)).c_str(),L"",path,32768,settingsPath.c_str());if(*path)recent.push_back(path);}}}
@@ -847,6 +870,9 @@ case WM_TIMER:tick();return 0;
 case WM_INITMENUPOPUP:if((HMENU)wp==fileMenu)fillFileMenu();break;
 case WM_SETFOCUS:if(editor())SetFocus(editor());return 0;
 case WM_CLOSE:closingAll=true;exitAfterClose=true;closeAllStep();return 0;
+case WM_QUERYENDSESSION:if(std::none_of(documents.begin(),documents.end(),unsaved))return TRUE;
+    dropRecoveryCopies();writeRecoveryCopies();ShutdownBlockReasonCreate(h,L"You have unsaved documents. Cancel to go back and save them.");return FALSE;
+case WM_ENDSESSION:if(wp){if(recoveryCopies.empty())writeRecoveryCopies();saveSettings();}else{ShutdownBlockReasonDestroy(h);dropRecoveryCopies();}return 0;
 case WM_DESTROY:saveSettings();KillTimer(h,1);PostQuitMessage(0);return 0;
 }return DefWindowProcW(h,msg,wp,lp);}
 bool shortcut(MSG& msg){if(msg.message!=WM_KEYDOWN&&msg.message!=WM_SYSKEYDOWN)return false;bool ctrl=(GetKeyState(VK_CONTROL)&0x8000)!=0,shift=(GetKeyState(VK_SHIFT)&0x8000)!=0,alt=(GetKeyState(VK_MENU)&0x8000)!=0;int key=(int)msg.wParam,cmd=0;
@@ -891,7 +917,7 @@ int WINAPI wWinMain(HINSTANCE appInstance,HINSTANCE,PWSTR,int show){instance=app
     if(testMode){code=selfTests(argv[2]);}
     else
 #endif
-    {for(int i=1;i<argc;++i)openPath(argv[i]);ShowWindow(h,show);UpdateWindow(h);MSG message;
+    {openRecovered();for(int i=1;i<argc;++i)openPath(argv[i]);ShowWindow(h,show);UpdateWindow(h);MSG message;
         while(GetMessageW(&message,nullptr,0,0)>0){try{if(shortcut(message))continue;}catch(const std::exception&e){tell(widen(e.what()));}
             // Scintilla owns Tab/Enter and its edit shortcuts; only other controls
             // use dialog navigation.

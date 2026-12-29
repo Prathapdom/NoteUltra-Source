@@ -72,7 +72,7 @@ UTF-8 without a BOM is validated before loading. If invalid and the system ANSI 
 
 ## Current scope
 
-This is a functional first release of the core editor, not full Notepad++ feature parity. It does not include a plugin manager, macros, folder workspace tree, find-in-files, session restoration, crash recovery/autosave, compare tools, LSP, or a terminal. Unsaved documents require a normal save before closing. Back up important documents independently, as with any new editor.
+This is a functional first release of the core editor, not full Notepad++ feature parity. It does not include a plugin manager, macros, folder workspace tree, find-in-files, session restoration, crash recovery/autosave, compare tools, LSP, or a terminal. Unsaved documents require a normal save before closing. If Windows shuts down with unsaved documents open, NoteUltra holds up the shutdown so you can go back and save; if you shut down anyway, it opens copies of them, still unsaved, the next time it starts. There is no protection against a crash or power cut. Back up important documents independently, as with any new editor.
 
 The menu bar is dark-themed through undocumented Windows menu-drawing messages and the `uxtheme` preferred-app-mode API, as used by Windows Terminal and Notepad++. On Windows 10 builds before 1809, popup menus and common dialogs keep the light system style. The open/save dialogs and message boxes are always standard Windows dialogs. Theme, toolbar, status bar, Document Map, Document List, wrap, and font-size preferences are stored in `%LOCALAPPDATA%\NoteUltra\settings.ini` when available. There are no built-in analytics, telemetry, update requests, or cloud services.
 
