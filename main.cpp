@@ -805,7 +805,7 @@ void command(int id){auto d=current();HWND h=editor();
     case ZoomIn:case ZoomOut:case ZoomReset:fontSize=id==ZoomReset?11:std::max(8,std::min(32,fontSize+(id==ZoomIn?1:-1)));applyAppearance();break;
     case FoldAll:if(h)sci(h,SCI_FOLDALL,SC_FOLDACTION_CONTRACT);break;case ExpandAll:if(h)sci(h,SCI_FOLDALL,SC_FOLDACTION_EXPAND);break;
     case AutoLanguage:if(d){d->automatic=true;d->language=detectLanguage(d->path);colorLanguage(d->editor,d->large?0:d->language,createLexer,dark);syncSplit();refreshNeeded=true;}break;
-    case About:MessageBoxW(window,L"NoteUltra 1.0\n\nA native Windows text and code editor.\nBuilt with Scintilla 5.6.7 and Lexilla 5.5.4.\n\nIndependent software; not affiliated with Notepad++.\nThird-party licenses are included beside the executable.",L"About NoteUltra",MB_OK|MB_ICONINFORMATION);break;
+    case About:MessageBoxW(window,L"NoteUltra 1.0.1\n\nA native Windows text and code editor.\nBuilt with Scintilla 5.6.7 and Lexilla 5.5.4.\n\nIndependent software; not affiliated with Notepad++.\nThird-party licenses are included beside the executable.",L"About NoteUltra",MB_OK|MB_ICONINFORMATION);break;
     default:{if(!d||!h||d->busy!=Busy::None)return;UINT message=0;switch(id){case Undo:message=SCI_UNDO;break;case Redo:message=SCI_REDO;break;case Cut:message=SCI_CUT;break;case Copy:message=SCI_COPY;break;case Paste:message=SCI_PASTE;break;case SelectAll:message=SCI_SELECTALL;break;case Duplicate:message=SCI_SELECTIONDUPLICATE;break;case DeleteLine:message=SCI_LINEDELETE;break;case Upper:message=SCI_UPPERCASE;break;case Lower:message=SCI_LOWERCASE;break;case Indent:message=SCI_TAB;break;case Unindent:message=SCI_BACKTAB;break;}if(message){sci(h,message);SetFocus(h);}break;}
     }refreshNeeded=true;
 }

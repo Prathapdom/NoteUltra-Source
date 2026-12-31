@@ -1,4 +1,4 @@
-NoteUltra 1.0 - Windows x64
+NoteUltra 1.0.1 - Windows x64
 
 Run NoteUltra.exe. Keep it beside Scintilla.dll, Lexilla.dll, and both license files.
 
@@ -9,9 +9,11 @@ Ctrl+Alt+S: Split view   Alt+Z: Word wrap
 Tabs, syntax highlighting, folding, bookmarks, find/replace, themes,
 Unicode encoding, line-ending conversion, background Open/Save.
 
-This first release is independent of Notepad++. Plugins, macros, session
-restoration, crash recovery, printing, and folder-wide search are not included.
-Save important work normally. Unsaved text is not automatically backed up.
+NoteUltra is independent of Notepad++. Plugins, macros, session restoration,
+crash recovery, and folder-wide search are not included.
+Save important work normally. If Windows shuts down with unsaved documents open,
+NoteUltra opens copies of them the next time it starts. There is no protection
+against a crash or power cut.
 
 This app is unsigned and has not been Microsoft Store certified.
 Full source, build scripts, limitations, and validation notes are provided

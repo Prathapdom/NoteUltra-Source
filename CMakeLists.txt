@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(NoteUltra VERSION 1.0.0 LANGUAGES CXX RC)
+project(NoteUltra VERSION 1.0.1 LANGUAGES CXX RC)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 add_executable(NoteUltra WIN32 main.cpp app.rc)
